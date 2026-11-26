@@ -785,7 +785,7 @@ async function openEpub(my){
 
 /* ---------- TEXT TO SPEECH (browser voices): Male / Female ---------- */
 const TTS_KEY='archive_tts_voice';
-const tts={on:false,g:0,voice:'female',hl:[]};
+const tts={on:false,g:0,voice:'female',hl:[],audio:null,done:null};
 try{if(localStorage.getItem(TTS_KEY)=='male')tts.voice='male'}catch(e){}
 /* "sexy female": slower, soft and a little warmer.  "serious male": deep, steady and measured. */
 const TTS_STYLE={female:{rate:.86,pitch:1.12,volume:.95},male:{rate:.93,pitch:.55,volume:1}};
@@ -810,6 +810,8 @@ function ttsClear(){
 function ttsStop(){
   tts.on=false;tts.g++;
   try{window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}
+  try{tts.audio&&tts.audio.pause()}catch(e){}
+  if(tts.done){const d=tts.done;tts.done=null;tts.audio=null;d()}
   ttsClear();ttsUI();
 }
 function ttsSwitch(){
@@ -897,11 +899,12 @@ async function ttsRunEpub(g){
   while(live()){
     const plan=await ttsEpubPlan();
     if(!live()||!plan)return;
-    for(const [s,e] of plan.chunks){
+    const txt=([a,b])=>ttsClean(plan.str.slice(a,b));
+    for(const [i,[s,e]] of plan.chunks.entries()){
       if(!live())return;
       const rg=ttsEpubRange(plan,s,e);
       if(rg)ttsEpubMark(plan,rg);
-      await ttsSpeak(ttsClean(plan.str.slice(s,e)),g);
+      await ttsSpeak(txt([s,e]),g,plan.chunks[i+1]&&txt(plan.chunks[i+1]));
     }
     ttsClear();
     if(!live())return;
@@ -933,7 +936,8 @@ async function ttsRunPdf(g){
       map.push({s:str.length,e:str.length+it.str.length,it});
       str+=it.str+' ';
     }
-    for(const [s,e] of ttsSplit(str)){
+    const parts=ttsSplit(str),txt=([a,b])=>ttsClean(str.slice(a,b));
+    for(const [i,[s,e]] of parts.entries()){
       if(!live())return;
       ttsClear();
       const host=pdfHost(n);
@@ -951,12 +955,78 @@ async function ttsRunPdf(g){
         }
         if(first&&view=='scroll')first.scrollIntoView({block:'center',behavior:'smooth'});
       }
-      await ttsSpeak(ttsClean(str.slice(s,e)),g);
+      await ttsSpeak(txt([s,e]),g,parts[i+1]&&txt(parts[i+1]));
     }
     ttsClear();
   }
 }
-function ttsSpeak(text,g){
+/* ---------- Microsoft Azure Speech (official neural voices) ----------
+   Put your key and region here, or leave them empty: the page then asks for them the first time you press the speaker
+   button and keeps them in this browser only (localStorage). Without a key it falls back to the device's own voices. */
+const AZURE_KEY='',AZURE_REGION='';          /* e.g. AZURE_REGION='eastus' */
+const AZURE_VOICES={
+  female:{name:'en-US-AriaNeural',style:'whispering',degree:.6,rate:'-10%',pitch:'-2%'},   /* soft, slow, warm */
+  male:{name:'en-US-ChristopherNeural',rate:'-3%'}                                         /* serious, steady */
+};
+const az={key:AZURE_KEY,region:AZURE_REGION,failed:false,asked:false,cache:new Map()};
+try{if(!az.key){const o=JSON.parse(localStorage.getItem('archive_azure')||'{}');az.key=o.key||'';az.region=o.region||''}}catch(e){}
+const azureOn=()=>!!(az.key&&az.region&&!az.failed);
+async function azureSetup(){
+  if((az.key&&az.region)||az.asked)return;
+  az.asked=true;
+  const k=prompt("Azure Speech key (leave empty to use this device's own voices):");
+  if(!k)return;
+  const r=prompt('Azure Speech region (for example eastus or westeurope):','eastus');
+  if(!r)return;
+  az.key=k.trim();az.region=r.trim().toLowerCase();az.failed=false;
+  try{localStorage.setItem('archive_azure',JSON.stringify({key:az.key,region:az.region}))}catch(e){}
+}
+const xmlEsc=t=>t.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+function azureSsml(text){
+  const v=AZURE_VOICES[tts.voice];
+  let inner=`<prosody rate="${v.rate||'0%'}" pitch="${v.pitch||'0%'}">${xmlEsc(text)}</prosody>`;
+  if(v.style)inner=`<mstts:express-as style="${v.style}" styledegree="${v.degree||1}">${inner}</mstts:express-as>`;
+  return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="en-US"><voice name="${v.name}">${inner}</voice></speak>`;
+}
+/* one request per sentence; the next sentence is requested while the current one plays, so there are no gaps */
+function azureFetch(text){
+  const key=tts.voice+'|'+text;
+  let p=az.cache.get(key);
+  if(!p){
+    p=fetch(`https://${az.region}.tts.speech.microsoft.com/cognitiveservices/v1`,{
+      method:'POST',
+      headers:{'Ocp-Apim-Subscription-Key':az.key,'Content-Type':'application/ssml+xml','X-Microsoft-OutputFormat':'audio-24khz-48kbitrate-mono-mp3'},
+      body:azureSsml(text)
+    }).then(async r=>{if(!r.ok){const e=new Error('HTTP '+r.status);e.status=r.status;throw e}return URL.createObjectURL(await r.blob())});
+    p.catch(()=>az.cache.delete(key));
+    az.cache.set(key,p);
+    if(az.cache.size>10){const k=az.cache.keys().next().value,old=az.cache.get(k);az.cache.delete(k);old.then(u=>URL.revokeObjectURL(u)).catch(()=>{})}
+  }
+  return p;
+}
+async function ttsSpeak(text,g,next){
+  if(!text)return;
+  if(azureOn()){
+    try{
+      const url=await azureFetch(text);
+      if(g!=tts.g||!tts.on)return;
+      if(next)azureFetch(next).catch(()=>{});
+      await new Promise(res=>{
+        const a=new Audio(url);tts.audio=a;tts.done=res;
+        a.onended=a.onerror=()=>{tts.audio=null;tts.done=null;res()};
+        a.play().catch(()=>{tts.audio=null;tts.done=null;res()});
+      });
+      return;
+    }catch(e){
+      if(g!=tts.g||!tts.on)return;
+      if(e&&(e.status==401||e.status==403)){az.key='';az.asked=false;try{localStorage.removeItem('archive_azure')}catch(_){}alert('Azure Speech rejected the key or region ('+e.status+'). Using this device\'s voices; press the speaker again to re-enter them.')}
+      else alert('Azure Speech could not be reached ('+(e&&e.message||'network error')+'). Using this device\'s voices.');
+      az.failed=true;
+    }
+  }
+  return deviceSpeak(text,g);
+}
+function deviceSpeak(text,g){
   return new Promise(res=>{
     const u=new SpeechSynthesisUtterance(text),st=TTS_STYLE[tts.voice],v=pickVoice(tts.voice);
     if(v){u.voice=v;u.lang=v.lang}
@@ -967,7 +1037,8 @@ function ttsSpeak(text,g){
   });
 }
 async function ttsStart(){
-  if(!window.speechSynthesis||!window.SpeechSynthesisUtterance){alert('Text to speech is not supported in this browser.');return}
+  await azureSetup();
+  if(!azureOn()&&(!window.speechSynthesis||!window.SpeechSynthesisUtterance)){alert('Text to speech is not supported in this browser.');return}
   const isPdf=pdf&&(view=='book'||view=='scroll');
   if(!(view=='epub'&&rend&&eb)&&!isPdf)return;
   const g=++tts.g;tts.on=true;ttsUI();
