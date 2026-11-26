@@ -405,7 +405,7 @@ function destroyEpub(){
 
 /* ---------- switching format ---------- */
 async function setFormat(f){
-  const my=++tok;fmt=f;ttsStop();
+  const my=++tok;fmt=f;ttsStop();tts.startAt=null;
   try{localStorage.setItem(FMT_KEY,f)}catch(e){}
   if(f=='epub'){showView('epub');await openEpub(my);return}
   destroyEpub();
@@ -420,7 +420,7 @@ async function setFormat(f){
 const T=(x,y,s,r)=>`perspective(1800px) translate(${x}px,${y}px) scale(${s}) rotateY(${r}deg)`;
 const PX=()=>Math.min(2200,Math.round(W*2.5));
 async function openBook(b,el){
-  const my=++tok;hideLoad();ttsStop();bk=b;mode='book';zoom=1;c=0;pdf=null;N=100;ratio=.7;leaves=[];destroyEpub();
+  const my=++tok;hideLoad();ttsStop();tts.startAt=null;bk=b;mode='book';zoom=1;c=0;pdf=null;N=100;ratio=.7;leaves=[];destroyEpub();
   try{fmt=localStorage.getItem(FMT_KEY)=='epub'?'epub':'pdf'}catch(e){fmt='pdf'}
   showView('');
   $('rTitle').textContent=b.title;$('rAuthor').textContent=b.author;
@@ -558,6 +558,7 @@ function go(n){
   save(bk.id,Math.min(2*c+1,N));
   const my=c;showLoad('Loading page…');
   preload(c).then(()=>{if(my==c)hideLoad()});
+  if(tts.on&&!tts.nav&&view=='book')ttsRestart();   /* page turned by the reader while reading: read from the new page */
 }
 
 /* mobile: vertical scroll of the PDF */
@@ -763,12 +764,14 @@ async function openEpub(my){
     if(typeof ePub=='undefined')throw 0;
     eb=ePub(bk.epub);
     rend=eb.renderTo(area,{width:'100%',height:'100%',flow:'scrolled',allowScriptedContent:true});
+    rend.hooks.content.register(ttsBindClicks);
     rend.themes.default({body:{background:'#fff !important',color:'#18181b !important','font-family':'Inter,sans-serif !important','line-height':'1.6 !important',padding:(isMobile()?'10px':'20px')+' !important','overflow-x':'hidden !important'},img:{'max-width':'100% !important',height:'auto !important'}});
     await eb.ready;
     if(my!=tok)return;
     const target=((((load()[bk.id]||{}).page)||1)-1)/(N||1);
     eb.locations.generate(1000).then(()=>{if(my==tok)rend.display(eb.locations.cfiFromPercentage(target)||undefined)}).catch(()=>{if(my==tok)rend.display()});
     rend.on('relocated',l=>{
+      if(!tts.on)tts.startAt=null;
       if(my!=tok||!l||!l.start||!eb.locations.length())return;
       const pct=eb.locations.percentageFromCfi(l.start.cfi);
       if(pct!=null){const p=Math.max(1,Math.min(N,Math.round(pct*N)+1));$('cur').textContent=p;save(bk.id,p)}
@@ -785,18 +788,58 @@ async function openEpub(my){
 
 /* ---------- TEXT TO SPEECH (browser voices): Male / Female ---------- */
 const TTS_KEY='archive_tts_voice';
-const tts={on:false,g:0,voice:'female',hl:[],audio:null,done:null};
+const tts={on:false,g:0,voice:'female',hl:[],startAt:null,nav:false,rt:0};
 try{if(localStorage.getItem(TTS_KEY)=='male')tts.voice='male'}catch(e){}
 /* "sexy female": slower, soft and a little warmer.  "serious male": deep, steady and measured. */
 const TTS_STYLE={female:{rate:.86,pitch:1.12,volume:.95},male:{rate:.93,pitch:.55,volume:1}};
 const VOICE_F=/samantha|zira|jenny|aria|hazel|susan|karen|victoria|moira|tessa|fiona|serena|libby|sonia|catherine|allison|ava|joanna|salli|female|google us english|google uk english female/i;
 const VOICE_M=/daniel|david|mark|alex\b|fred|george|guy|ryan|james|oliver|arthur|rishi|thomas|google uk english male|\bmale\b/i;
+/* Edge -> Edge's Microsoft online voices (Aria / Christopher), Chrome -> Google voices, anything else -> the device's own voices */
+const UA=navigator.userAgent;
+const BROWSER=/\bEdg(A|iOS)?\//.test(UA)?'edge':(/Chrome\//.test(UA)&&!/(OPR|SamsungBrowser)\//.test(UA)?'chrome':'other');
+const VOICE_PREF={
+  edge:{female:[/aria.*online/i,/jenny.*online/i,/(ava|emma|michelle|sonia|libby).*online/i],
+        male:[/christopher.*online/i,/(guy|eric|ryan|davis|roger|steffan).*online/i]},
+  chrome:{female:[/google uk english female/i,/google us english/i],male:[/google uk english male/i]},
+  other:{female:[],male:[]}
+};
 function pickVoice(kind){
   const all=(window.speechSynthesis?speechSynthesis.getVoices():[]);
   const en=all.filter(v=>/^en/i.test(v.lang)),pool=en.length?en:all;
+  for(const re of VOICE_PREF[BROWSER][kind]){const v=pool.find(x=>re.test(x.name));if(v)return v}
+  /* nothing matched (or another browser): best guess among the device voices */
   if(kind=='female')return pool.find(v=>VOICE_F.test(v.name)&&!/\bmale\b/i.test(v.name.replace(/female/ig,'')))||pool[0]||null;
-  return pool.find(v=>/christopher/i.test(v.name))||all.find(v=>/christopher/i.test(v.name))||pool.find(v=>VOICE_M.test(v.name)&&!/female/i.test(v.name))||pool.find(v=>!VOICE_F.test(v.name))||pool[0]||null;
+  return pool.find(v=>VOICE_M.test(v.name)&&!/female/i.test(v.name))||pool.find(v=>!VOICE_F.test(v.name))||pool[0]||null;
 }
+/* voices load a moment after the page in Chrome and Edge */
+function voicesReady(){
+  return new Promise(res=>{
+    if(!window.speechSynthesis||speechSynthesis.getVoices().length)return res();
+    const t=setTimeout(res,1500);
+    speechSynthesis.onvoiceschanged=()=>{clearTimeout(t);res()};
+  });
+}
+
+/* ----- start where the reader clicks / selects (EPUB) ----- */
+function ttsBindClicks(con){
+  const doc=con.document;
+  doc.addEventListener('click',e=>{
+    if(e.target.closest&&e.target.closest('a'))return;
+    let node=null,off=0;
+    const sel=doc.getSelection&&doc.getSelection();
+    if(sel&&!sel.isCollapsed&&sel.rangeCount){const r=sel.getRangeAt(0);node=r.startContainer;off=r.startOffset}
+    else if(doc.caretPositionFromPoint){const p=doc.caretPositionFromPoint(e.clientX,e.clientY);if(p){node=p.offsetNode;off=p.offset}}
+    else if(doc.caretRangeFromPoint){const r=doc.caretRangeFromPoint(e.clientX,e.clientY);if(r){node=r.startContainer;off=r.startOffset}}
+    if(!node)return;
+    tts.startAt={node,off};
+    if(tts.on)ttsRestart();            /* already reading: jump straight to the clicked spot */
+  });
+}
+function ttsRestart(){
+  clearTimeout(tts.rt);
+  tts.rt=setTimeout(()=>{ttsStop();setTimeout(ttsStart,120)},250);
+}
+
 function ttsUI(){
   $('vsM').classList.toggle('on',tts.voice=='male');
   $('vsF').classList.toggle('on',tts.voice=='female');
@@ -810,8 +853,6 @@ function ttsClear(){
 function ttsStop(){
   tts.on=false;tts.g++;
   try{window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}
-  try{tts.audio&&tts.audio.pause()}catch(e){}
-  if(tts.done){const d=tts.done;tts.done=null;tts.audio=null;d()}
   ttsClear();ttsUI();
 }
 function ttsSwitch(){
@@ -843,7 +884,14 @@ async function ttsEpubPlan(){
   if(!con)return null;
   const doc=con.document;
   let sc=null,so=0;
-  try{
+  const sa=tts.startAt;tts.startAt=null;
+  if(sa&&sa.node&&sa.node.ownerDocument===doc&&doc.contains(sa.node)){
+    sc=sa.node;so=sa.off||0;
+    if(sc.nodeType==3){   /* back up to the start of the clicked sentence */
+      const m=[...sc.data.slice(0,so).matchAll(/[.!?…]["”’')\]]*\s+/g)].pop();
+      so=m?m.index+m[0].length:0;
+    }
+  }else try{
     const loc=rend.currentLocation(),cfi=loc&&loc.start&&loc.start.cfi;
     const r=cfi&&await eb.getRange(cfi);
     if(r){sc=r.startContainer;so=r.startOffset}
@@ -899,12 +947,11 @@ async function ttsRunEpub(g){
   while(live()){
     const plan=await ttsEpubPlan();
     if(!live()||!plan)return;
-    const txt=([a,b])=>ttsClean(plan.str.slice(a,b));
-    for(const [i,[s,e]] of plan.chunks.entries()){
+    for(const [s,e] of plan.chunks){
       if(!live())return;
       const rg=ttsEpubRange(plan,s,e);
       if(rg)ttsEpubMark(plan,rg);
-      await ttsSpeak(txt([s,e]),g,plan.chunks[i+1]&&txt(plan.chunks[i+1]));
+      await ttsSpeak(ttsClean(plan.str.slice(s,e)),g);
     }
     ttsClear();
     if(!live())return;
@@ -924,9 +971,10 @@ function pdfHost(n){
 }
 async function ttsRunPdf(g){
   const live=()=>tts.on&&g==tts.g;
-  let n=view=='scroll'?(parseInt($('cur').textContent)||1):(c==0?1:Math.min(2*c,N));
+  const sa=tts.startAt;tts.startAt=null;
+  let n=sa&&sa.n?sa.n:(view=='scroll'?(parseInt($('cur').textContent)||1):(c==0?1:Math.min(2*c,N)));
   for(;n<=N&&live();n++){
-    if(view=='book'){const want=Math.floor(n/2);if(c!=want){go(want);await wait(900)}}
+    if(view=='book'){const want=Math.floor(n/2);if(c!=want){tts.nav=true;go(want);tts.nav=false;await wait(900)}}
     let tc,vp;
     try{const p=await pdf.getPage(n);vp=p.getViewport({scale:1});tc=await p.getTextContent()}catch(e){continue}
     if(!live())return;
@@ -936,8 +984,21 @@ async function ttsRunPdf(g){
       map.push({s:str.length,e:str.length+it.str.length,it});
       str+=it.str+' ';
     }
-    const parts=ttsSplit(str),txt=([a,b])=>ttsClean(str.slice(a,b));
+    const parts=ttsSplit(str);
+    /* first page after a click: skip to the sentence nearest the click */
+    let startFrom=0;
+    if(sa&&sa.n==n&&sa.fx!=null&&map.length){
+      let best=1e9,bm=null;
+      for(const m of map){
+        const t=pdfjsLib.Util.transform(vp.transform,m.it.transform),h=Math.hypot(t[2],t[3]);
+        const l=t[4]/vp.width,r=l+m.it.width/vp.width,top=(t[5]-h)/vp.height,bot=(t[5]+h*.2)/vp.height;
+        const dx=Math.max(l-sa.fx,0,sa.fx-r),dy=Math.max(top-sa.fy,0,sa.fy-bot),d=dy*4+dx;
+        if(d<best){best=d;bm=m}
+      }
+      if(bm){const k=parts.findIndex(p=>p[1]>bm.s);startFrom=k<0?0:k}
+    }
     for(const [i,[s,e]] of parts.entries()){
+      if(i<startFrom)continue;
       if(!live())return;
       ttsClear();
       const host=pdfHost(n);
@@ -955,90 +1016,24 @@ async function ttsRunPdf(g){
         }
         if(first&&view=='scroll')first.scrollIntoView({block:'center',behavior:'smooth'});
       }
-      await ttsSpeak(txt([s,e]),g,parts[i+1]&&txt(parts[i+1]));
+      await ttsSpeak(ttsClean(str.slice(s,e)),g);
     }
     ttsClear();
   }
 }
-/* ---------- Microsoft Azure Speech (official neural voices) ----------
-   Put your key and region here, or leave them empty: the page then asks for them the first time you press the speaker
-   button and keeps them in this browser only (localStorage). Without a key it falls back to the device's own voices. */
-const AZURE_KEY='',AZURE_REGION='';          /* e.g. AZURE_REGION='eastus' */
-const AZURE_VOICES={
-  female:{name:'en-US-AriaNeural',style:'whispering',degree:.6,rate:'-10%',pitch:'-2%'},   /* soft, slow, warm */
-  male:{name:'en-US-ChristopherNeural',rate:'-3%'}                                         /* serious, steady */
-};
-const az={key:AZURE_KEY,region:AZURE_REGION,failed:false,asked:false,cache:new Map()};
-try{if(!az.key){const o=JSON.parse(localStorage.getItem('archive_azure')||'{}');az.key=o.key||'';az.region=o.region||''}}catch(e){}
-const azureOn=()=>!!(az.key&&az.region&&!az.failed);
-async function azureSetup(){
-  if((az.key&&az.region)||az.asked)return;
-  az.asked=true;
-  const k=prompt("Azure Speech key (leave empty to use this device's own voices):");
-  if(!k)return;
-  const r=prompt('Azure Speech region (for example eastus or westeurope):','eastus');
-  if(!r)return;
-  az.key=k.trim();az.region=r.trim().toLowerCase();az.failed=false;
-  try{localStorage.setItem('archive_azure',JSON.stringify({key:az.key,region:az.region}))}catch(e){}
-}
-const xmlEsc=t=>t.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
-function azureSsml(text){
-  const v=AZURE_VOICES[tts.voice];
-  let inner=`<prosody rate="${v.rate||'0%'}" pitch="${v.pitch||'0%'}">${xmlEsc(text)}</prosody>`;
-  if(v.style)inner=`<mstts:express-as style="${v.style}" styledegree="${v.degree||1}">${inner}</mstts:express-as>`;
-  return `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="en-US"><voice name="${v.name}">${inner}</voice></speak>`;
-}
-/* one request per sentence; the next sentence is requested while the current one plays, so there are no gaps */
-function azureFetch(text){
-  const key=tts.voice+'|'+text;
-  let p=az.cache.get(key);
-  if(!p){
-    p=fetch(`https://${az.region}.tts.speech.microsoft.com/cognitiveservices/v1`,{
-      method:'POST',
-      headers:{'Ocp-Apim-Subscription-Key':az.key,'Content-Type':'application/ssml+xml','X-Microsoft-OutputFormat':'audio-24khz-48kbitrate-mono-mp3'},
-      body:azureSsml(text)
-    }).then(async r=>{if(!r.ok){const e=new Error('HTTP '+r.status);e.status=r.status;throw e}return URL.createObjectURL(await r.blob())});
-    p.catch(()=>az.cache.delete(key));
-    az.cache.set(key,p);
-    if(az.cache.size>10){const k=az.cache.keys().next().value,old=az.cache.get(k);az.cache.delete(k);old.then(u=>URL.revokeObjectURL(u)).catch(()=>{})}
-  }
-  return p;
-}
-async function ttsSpeak(text,g,next){
-  if(!text)return;
-  if(azureOn()){
-    try{
-      const url=await azureFetch(text);
-      if(g!=tts.g||!tts.on)return;
-      if(next)azureFetch(next).catch(()=>{});
-      await new Promise(res=>{
-        const a=new Audio(url);tts.audio=a;tts.done=res;
-        a.onended=a.onerror=()=>{tts.audio=null;tts.done=null;res()};
-        a.play().catch(()=>{tts.audio=null;tts.done=null;res()});
-      });
-      return;
-    }catch(e){
-      if(g!=tts.g||!tts.on)return;
-      if(e&&(e.status==401||e.status==403)){az.key='';az.asked=false;try{localStorage.removeItem('archive_azure')}catch(_){}alert('Azure Speech rejected the key or region ('+e.status+'). Using this device\'s voices; press the speaker again to re-enter them.')}
-      else alert('Azure Speech could not be reached ('+(e&&e.message||'network error')+'). Using this device\'s voices.');
-      az.failed=true;
-    }
-  }
-  return deviceSpeak(text,g);
-}
-function deviceSpeak(text,g){
+function ttsSpeak(text,g){
   return new Promise(res=>{
     const u=new SpeechSynthesisUtterance(text),st=TTS_STYLE[tts.voice],v=pickVoice(tts.voice);
     if(v){u.voice=v;u.lang=v.lang}
-    const neural=v&&/christopher/i.test(v.name);   /* Microsoft neural voices already sound deep and serious, so no pitch shift */
-    u.rate=neural?.95:st.rate;u.pitch=neural?1:st.pitch;u.volume=st.volume;
+    const net=v&&v.localService===false;   /* online voices already sound natural; pitch shifting would only hurt them */
+    u.rate=st.rate;u.pitch=net?1:st.pitch;u.volume=st.volume;
     u.onend=u.onerror=()=>res();
     speechSynthesis.speak(u);
   });
 }
 async function ttsStart(){
-  await azureSetup();
-  if(!azureOn()&&(!window.speechSynthesis||!window.SpeechSynthesisUtterance)){alert('Text to speech is not supported in this browser.');return}
+  if(!window.speechSynthesis||!window.SpeechSynthesisUtterance){alert('Text to speech is not supported in this browser.');return}
+  await voicesReady();
   const isPdf=pdf&&(view=='book'||view=='scroll');
   if(!(view=='epub'&&rend&&eb)&&!isPdf)return;
   const g=++tts.g;tts.on=true;ttsUI();
@@ -1086,12 +1081,26 @@ document.addEventListener('keydown',e=>{
 });
 
 /* drag to pan when zoomed; click a page (at 100%) to turn it */
-let dr=null;const stage=$('stage');
+let dr=null,lastDrag=0;const stage=$('stage');
 stage.addEventListener('pointerdown',e=>{if(!e.target.closest('button'))dr={x:e.clientX,y:e.clientY,l:stage.scrollLeft,t:stage.scrollTop,m:0}});
 addEventListener('pointermove',e=>{if(!dr)return;const dx=e.clientX-dr.x,dy=e.clientY-dr.y;dr.m=Math.max(dr.m,Math.abs(dx)+Math.abs(dy));stage.scrollLeft=dr.l-dx;stage.scrollTop=dr.t-dy});
 addEventListener('pointerup',e=>{
   if(dr&&dr.m<6&&zoom==1&&view=='book'&&e.target.closest&&e.target.closest('.spread')){const r=$('spread').getBoundingClientRect();go(c+(e.clientX<r.left+r.width/2?-1:1))}
+  lastDrag=dr?dr.m:0;
   dr=null;
+});
+/* PDF: clicking a page (mobile scroll view, or the book when zoomed in) sets where reading starts */
+document.addEventListener('click',e=>{
+  if($('reader').hidden||!pdf||!(view=='scroll'||(view=='book'&&zoom>1))||lastDrag>=6)return;
+  if(e.target.closest&&e.target.closest('button,input'))return;
+  const face=e.target.closest&&e.target.closest('.face,.pgw');
+  if(!face)return;
+  let n;
+  if(face.classList.contains('pgw'))n=+face.querySelector('canvas').dataset.n;
+  else n=2*leaves.indexOf(face.parentElement)+(face.classList.contains('b')?2:1);
+  const r=face.getBoundingClientRect();
+  tts.startAt={n,fx:(e.clientX-r.left)/r.width,fy:(e.clientY-r.top)/r.height};
+  if(tts.on)ttsRestart();
 });
 stage.addEventListener('wheel',e=>{if(e.ctrlKey){e.preventDefault();setZoom(zoom+(e.deltaY<0?.25:-.25))}},{passive:false});
 
