@@ -6,6 +6,7 @@
 <title>R.N</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Inter:wght@400;500&family=Pixelify+Sans:wght@500;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/epubjs@0.3.93/dist/epub.min.js"></script>
 <style>
@@ -58,6 +59,22 @@ h2{font:800 34px Cinzel,serif;text-align:center;margin:30px 0 22px;color:#f6e3b4
 .pill{display:flex;align-items:center;gap:6px;font:12px ui-monospace,monospace;background:#1b0f07;border:1px solid #3b2210;border-radius:8px;padding:6px 10px}
 .pill button{padding:3px 8px;border:0;background:none}
 .wrap{position:relative;flex:1;min-height:0}
+#stage{position:absolute;inset:0;overflow:auto;display:flex;padding:20px;scrollbar-width:thin}
+#stage.pan{cursor:grab}
+.spread{position:relative;margin:auto;flex:none;width:calc(var(--W)*2);height:var(--H);perspective:2600px}
+.book{position:absolute;left:var(--W);top:0;width:var(--W);height:var(--H);transform-style:preserve-3d;transform-origin:center;transition:transform .9s cubic-bezier(.4,0,.2,1)}
+.book::before{content:"";position:absolute;inset:8px -6px -10px -2px;background:#000;filter:blur(20px);opacity:.75;transform:translateZ(-40px)}
+.stack{position:absolute;top:3px;bottom:3px;right:-7px;width:8px;transform:translateZ(-2px);background:repeating-linear-gradient(90deg,#fff,#c9c0a8 1px,#ece6d4 2px);border-radius:0 2px 2px 0}
+.leaf{position:absolute;inset:0;transform-origin:left center;transform-style:preserve-3d;transition:transform .85s cubic-bezier(.45,0,.25,1)}
+.leaf.f{transform:rotateY(-180deg)}
+.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;background:#f6f1e4;overflow:hidden}
+.face.b{transform:rotateY(180deg)}
+.face canvas{display:block;width:100%;height:100%}
+.face::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,#0000004d,#0000 10%)}
+.face.b::after{background:linear-gradient(270deg,#0000004d,#0000 10%)}
+.leaf.cover .fr{border-radius:0 5px 5px 0;box-shadow:inset 0 0 0 3px #0003,inset 6px 0 0 #0002}
+#scroll{position:absolute;inset:0;overflow-y:auto;display:flex;flex-direction:column;align-items:center;gap:16px;padding:16px 8px}
+#scroll canvas{background:#f6f1e4;box-shadow:0 10px 30px #000;border-radius:3px;max-width:100%}
 #epub{position:absolute;inset:0;background:#fff;color:#18181b}
 #epubArea{position:absolute;inset:0;max-width:900px;margin:0 auto;overflow:hidden}
 /* webtoon: stacked images, no gaps */
@@ -81,6 +98,12 @@ h2{font:800 34px Cinzel,serif;text-align:center;margin:30px 0 22px;color:#f6e3b4
 #toc button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #2a1c10;border-radius:0;background:none;font-size:13px}
 footer{padding:12px;text-align:center;font-size:12px;color:#8a6a40;background:#0a0503cc}
 
+.arrow{position:absolute;top:50%;translate:0 -50%;width:48px;height:48px;border-radius:50%;z-index:4;font-size:18px}
+#prev{left:14px}#next{right:14px}
+.foot{display:flex;align-items:center;gap:12px;padding:8px 18px;background:#0a0604f0;border-top:1px solid #2e1a0a}
+.foot input{flex:1;accent-color:#c9833a}
+.pgw{position:relative;max-width:100%;display:flex}
+.ttsHl{position:absolute;background:rgba(255,200,40,.45);mix-blend-mode:multiply;border-radius:2px;box-shadow:0 0 0 1px rgba(255,170,0,.5);pointer-events:none;z-index:3}
 /* ---------- text to speech ---------- */
 #ttsBox{display:flex;align-items:center;gap:6px}
 #ttsVoice{white-space:nowrap}
@@ -96,7 +119,7 @@ footer{padding:12px;text-align:center;font-size:12px;color:#8a6a40;background:#0
 .mc #ld{border-radius:0;border:3px solid #120a04;background:#6b4a24;color:#fff;font-family:'Pixelify Sans',monospace}
 
 /* ---------- fullscreen: hides every bar, floating button brings them back ---------- */
-body.fs .top,body.fs .bar,body.fs footer{display:none}
+body.fs .top,body.fs .bar,body.fs .foot,body.fs footer{display:none}
 #fsExit{display:none;position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:8px;z-index:90;width:40px;height:40px;padding:0;border-radius:50%;opacity:.55}
 #fsExit:hover,#fsExit:active{opacity:1}
 body.fs #fsExit{display:block}
@@ -116,6 +139,7 @@ body.fs #fsExit{display:block}
  #zoomBox{display:none!important}
  #webtoon .col{width:100%}
  #ttsVoice{padding:7px 8px;font-size:12px}
+ #scroll{padding:8px 4px;gap:8px}
 }
 
 /* ---------- Minecraft theme ---------- */
@@ -144,11 +168,13 @@ body.mc{font-family:'Pixelify Sans',monospace;color:#fff;background:#1b130b coni
 .mc .spine.thin.last::after{background:#f2b705}
 .mc .cvfly{border-radius:0;font-family:'Pixelify Sans',monospace;box-shadow:0 0 0 4px #120a04,0 20px 0 #0006}
 .mc #reader{background:#1b130b conic-gradient(#21170d 25%,#190f07 0 50%,#21170d 0 75%,#190f07 0) 0 0/32px 32px}
-.mc .bar{background:#6b4a24;border-color:#2e1c0a;border-width:4px}
+.mc .bar,.mc .foot{background:#6b4a24;border-color:#2e1c0a;border-width:4px}
 .mc .bar small{color:#f3d9a0;font-size:13px}
 .mc .pill{font-family:inherit;font-size:14px;border-radius:0;background:#2a1c0f;border:3px solid #120a04;color:#fff}
 .mc .pill button{outline:0;border:0;background:none}
 .mc #ttsVoice .vs.on{color:#f2b705}
+.mc .leaf.cover .fr{border-radius:0;box-shadow:inset 0 0 0 4px #0005,0 0 0 3px #120a04}
+.mc .arrow{border-radius:0}
 .mc #side{background:#2a1c0f;border-right:4px solid #6b4a24}
 .mc #toc button{outline:0;border:0;border-bottom:2px solid #4a2f14;background:none;text-shadow:none}
 .mc footer{background:#4a2f14;color:#f3d9a0}
@@ -185,6 +211,7 @@ body.mc{font-family:'Pixelify Sans',monospace;color:#fff;background:#1b130b coni
     </div>
     <div style="flex:1;min-width:130px"><h3 id="rTitle"></h3><small id="rAuthor"></small></div>
     <div class="g">
+      <button id="fmtBtn" onclick="setFormat(FMTS[(FMTS.indexOf(fmt)+1)%FMTS.length])" title="Switch between PDF and EPUB"><i id="fmtIc" class="fa-solid fa-file-pdf"></i> <span id="fmtTxt">PDF</span></button>
       <div id="ttsBox" hidden>
         <button id="ttsPlay" onclick="ttsToggle()" title="Read aloud"><i id="ttsIc" class="fa-solid fa-volume-high"></i></button>
         <button id="ttsVoice" onclick="ttsSwitch()" title="Switch voice"><span class="vs" id="vsM">Male</span> / <span class="vs" id="vsF">Female</span></button>
@@ -202,16 +229,28 @@ body.mc{font-family:'Pixelify Sans',monospace;color:#fff;background:#1b130b coni
   </div>
 
   <div class="wrap">
+    <div id="stage" hidden>
+      <div class="spread" id="spread"><div class="book" id="book"></div></div>
+    </div>
+    <div id="scroll" hidden></div>
     <div id="webtoon" hidden tabindex="0"><div class="col" id="wtCol"></div></div>
     <div id="epub" hidden>
       <div id="epubArea"></div>
       <div id="side"><header><span>CONTENTS</span><span style="cursor:pointer" onclick="$('side').classList.remove('open')"><i class="fa-solid fa-xmark"></i></span></header><div id="toc"></div></div>
     </div>
     <div id="ld"><span class="sp"></span><span id="ldTxt">Loading…</span></div>
+    <button class="arrow" id="prev" hidden onclick="go(c-1)"><i class="fa-solid fa-chevron-left"></i></button>
+    <button class="arrow" id="next" hidden onclick="go(c+1)"><i class="fa-solid fa-chevron-right"></i></button>
+  </div>
+  <div class="foot" id="foot" hidden>
+    <button onclick="go(0)">Cover</button>
+    <input type="range" id="sl" min="0" max="1" value="0" oninput="go(+this.value)">
+    <button onclick="go(L)">End</button>
   </div>
 </div>
 
 <script>
+pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const $=id=>document.getElementById(id);
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const AUTHOR='Liam L. Larmark';
@@ -230,9 +269,10 @@ const SPECS=[
  ['Book 3','#4a4a4e','#f3e3b5',240,70,1],['Book 4','#6a6a6e','#ffffff',212,52,1],
  ['Book 5','#8c8c90','#111111',244,62,2],['Book 6','#b0b0b3','#111111',222,58,2],
  ['Book 7','#d4d4d6','#111111',236,66,2],['Book 8','#f6f6f4','#111111',216,54,2]];
-const BOOKS=SPECS.map((s,i)=>({id:'book-'+(i+1),n:i+1,title:s[0],author:AUTHOR,epub:`${BOOK_DIR}/book${i+1}.epub`,cover:`${COVER_DIR}/book${i+1}.webp`,c:s[1],t:s[2],h:s[3],w:s[4],row:s[5],lean:i==3}));
+const BOOKS=SPECS.map((s,i)=>({id:'book-'+(i+1),n:i+1,title:s[0],author:AUTHOR,pdf:`${BOOK_DIR}/book${i+1}.pdf`,epub:`${BOOK_DIR}/book${i+1}.epub`,cover:`${COVER_DIR}/book${i+1}.webp`,c:s[1],t:s[2],h:s[3],w:s[4],row:s[5],lean:i==3}));
 const KEY='gentlemans_archive_progress_v8';
-let bk,N=100,view='',tok=0,eb=null,rend=null,mode='book',zoom=1;
+const FMTS=['pdf','epub'],FMT_KEY='archive_fmt';
+let bk,pdf,N=100,L=1,c=0,ratio=.7,W=0,H=0,BW=0,zoom=1,fmt='pdf',view='',tok=0,leaves=[],eb=null,rend=null,mode='book';
 const isMobile=()=>innerWidth<768;
 
 /* loading indicator: only appears if something takes longer than 150ms, so fast loads never flicker */
@@ -256,6 +296,14 @@ function coverFor(b){
   }));
 }
 
+/* PDF documents are cached and warmed up when you hover a spine, so opening is faster */
+const docCache={};
+function docFor(b){
+  return docCache[b.id]||(docCache[b.id]=pdfjsLib.getDocument(b.pdf).promise
+    .then(async d=>{const v=(await d.getPage(1)).getViewport({scale:1});return{pdf:d,ratio:v.width/v.height}})
+    .catch(()=>{delete docCache[b.id];return null}));
+}
+
 function renderShelf(){
   const p=load();
   ['row1','row2'].forEach(r=>$(r).innerHTML='');
@@ -266,7 +314,7 @@ function renderShelf(){
     s.innerHTML=`<span class="bd" style="top:14px"></span><span class="bd" style="top:26px"></span><span class="bd" style="bottom:14px"></span><span class="bd" style="bottom:26px"></span>
     <i>R.N</i><div class="mid"><b>${b.title}</b><u>${b.author.toUpperCase()}</u></div><em>${pg>1?'P.'+pg:''}</em>`;
     s.onclick=()=>openBook(b,s);
-    s.onpointerenter=()=>coverFor(b);
+    s.onpointerenter=()=>{coverFor(b);docFor(b)};
     $('row'+b.row).appendChild(s);
   });
   renderComics();
@@ -336,12 +384,17 @@ function continueComic(){
 /* ---------- view switching: only one view is ever visible ---------- */
 function showView(v){
   view=v;
-  $('epub').hidden=v!='epub';$('webtoon').hidden=v!='webtoon';
-  $('zoomBox').hidden=v!='webtoon';
+  $('stage').hidden=v!='book';$('scroll').hidden=v!='scroll';$('epub').hidden=v!='epub';$('webtoon').hidden=v!='webtoon';
+  ['foot','prev','next'].forEach(i=>$(i).hidden=v!='book');
+  $('zoomBox').hidden=v!='book'&&v!='webtoon';
   $('tocBtn').hidden=v!='epub';
-  $('ttsBox').hidden=v!='epub';
+  $('ttsBox').hidden=!['epub','book','scroll'].includes(v);
+  $('fmtBtn').hidden=mode=='comic';
+  $('fmtTxt').textContent=fmt.toUpperCase();
+  $('fmtIc').className={pdf:'fa-solid fa-file-pdf',epub:'fa-solid fa-book-bookmark'}[fmt]||'fa-solid fa-file-pdf';
   $('side').classList.remove('open');
-  if(v!='epub'){destroyEpub();ttsStop()}
+  if(v!='epub')destroyEpub();
+  if(!['epub','book','scroll'].includes(v))ttsStop();
   if(v!='webtoon')$('wtCol').innerHTML='';
 }
 function destroyEpub(){
@@ -350,45 +403,171 @@ function destroyEpub(){
   rend=eb=null;$('epubArea').innerHTML='';
 }
 
-/* ---------- opening a book: spine lifts, flies to the centre, the cover (cover/bookN.webp) turns into view, then the EPUB opens ---------- */
+/* ---------- switching format ---------- */
+async function setFormat(f){
+  const my=++tok;fmt=f;ttsStop();
+  try{localStorage.setItem(FMT_KEY,f)}catch(e){}
+  if(f=='epub'){showView('epub');await openEpub(my);return}
+  destroyEpub();
+  if(!pdf){const d=await docFor(bk);if(my!=tok)return;if(d){pdf=d.pdf;N=pdf.numPages;ratio=d.ratio}}
+  const saved=(load()[bk.id]||{}).page||1;
+  $('tot').textContent=N;
+  if(isMobile()){buildScroll(saved);showView('scroll')}
+  else{buildBook();showView('book');layout();go(Math.floor((saved-1)/2))}
+}
+
+/* ---------- opening a book: spine lifts, flies to the centre, the cover (cover/bookN.webp) turns into view, then the book opens ---------- */
 const T=(x,y,s,r)=>`perspective(1800px) translate(${x}px,${y}px) scale(${s}) rotateY(${r}deg)`;
+const PX=()=>Math.min(2200,Math.round(W*2.5));
 async function openBook(b,el){
-  const my=++tok;hideLoad();ttsStop();bk=b;mode='book';N=100;destroyEpub();showView('');
+  const my=++tok;hideLoad();ttsStop();bk=b;mode='book';zoom=1;c=0;pdf=null;N=100;ratio=.7;leaves=[];destroyEpub();
+  try{fmt=localStorage.getItem(FMT_KEY)=='epub'?'epub':'pdf'}catch(e){fmt='pdf'}
+  showView('');
   $('rTitle').textContent=b.title;$('rAuthor').textContent=b.author;
   const rd=$('reader'),mobile=isMobile();
   rd.hidden=false;requestAnimationFrame(()=>rd.classList.add('on'));
-  if(mobile){showView('epub');openEpub(my);return}
-
+  const saved=(load()[b.id]||{}).page||1;
+  if(mobile){
+    if(fmt=='epub'){showView('epub');openEpub(my);return}
+    const d=await docFor(b);if(my!=tok)return;
+    if(d){pdf=d.pdf;N=pdf.numPages;ratio=d.ratio}
+    $('tot').textContent=N;buildScroll(saved);showView('scroll');return;
+  }
   const r=el.getBoundingClientRect(),g=el.cloneNode(true);
   g.className='spine ghost';
   Object.assign(g.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});
   document.body.appendChild(g);el.style.visibility='hidden';
   g.animate([{transform:T(0,0,1,0)},{transform:T(0,-14,1.05,0)}],{duration:350,easing:'ease-out',fill:'forwards'});
-  /* the cover image loads while the lift animation plays */
-  const [im]=await Promise.all([coverFor(b),wait(370)]);
+  /* the PDF and the WebP cover both load while the lift animation plays */
+  const [doc,im]=await Promise.all([fmt=='pdf'?docFor(b):null,coverFor(b),wait(370)]);
   if(my!=tok){g.remove();return}
-  const cH=Math.min(innerHeight*.78,560),cW=cH*(im?im.naturalWidth/im.naturalHeight:.7);
+  if(doc){pdf=doc.pdf;N=pdf.numPages;ratio=doc.ratio}
+  $('tot').textContent=N;
   const dx=innerWidth/2-(r.left+r.width/2),dy=innerHeight/2-(r.top+r.height/2);
-  await g.animate([{transform:T(0,-14,1.05,0)},{transform:T(dx,dy,cH/r.height,-90)}],{duration:750,easing:'ease-in',fill:'forwards'}).finished;
+
+  if(fmt=='epub'){
+    const cH=Math.min(innerHeight*.78,560),cW=cH*(im?im.naturalWidth/im.naturalHeight:.7);
+    await g.animate([{transform:T(0,-14,1.05,0)},{transform:T(dx,dy,cH/r.height,-90)}],{duration:750,easing:'ease-in',fill:'forwards'}).finished;
+    if(my!=tok){g.remove();return}
+    g.remove();
+    const cv=document.createElement('div');cv.className='cvfly';
+    Object.assign(cv.style,{left:(innerWidth-cW)/2+'px',top:(innerHeight-cH)/2+'px',width:cW+'px',height:cH+'px'});
+    if(im)cv.style.backgroundImage=`url("${im.src}")`;
+    else{cv.style.background=b.c;cv.style.color=b.t;cv.textContent=b.title}
+    document.body.appendChild(cv);
+    showView('epub');openEpub(my);
+    await cv.animate([{transform:'perspective(1800px) rotateY(90deg)'},{transform:'perspective(1800px) rotateY(0deg)'}],{duration:550,easing:'ease-out'}).finished;
+    await wait(450);
+    if(my!=tok){cv.remove();return}
+    await cv.animate([{opacity:1},{opacity:0}],{duration:450,fill:'forwards'}).finished;
+    cv.remove();
+    return;
+  }
+
+  buildBook();showView('book');layout();
+  const bookEl=$('book');bookEl.style.visibility='hidden';
+  const sr=$('spread').getBoundingClientRect();
+  const target=Math.floor((saved-1)/2)||1;
+  const pagesReady=preload(target);
+  /* the cover comes from cover/bookN.webp (small, fast); the PDF's first page is only a fallback */
+  const cv0=leaves[0].querySelector('canvas');
+  if(im){cv0.width=im.naturalWidth;cv0.height=im.naturalHeight;cv0.getContext('2d').drawImage(im,0,0);cv0._p=Promise.resolve()}
+  else await draw(cv0,1,PX());
   if(my!=tok){g.remove();return}
-  g.remove();
-  /* the cover turns into view; the EPUB loads underneath at the same time */
-  const cv=document.createElement('div');cv.className='cvfly';
-  Object.assign(cv.style,{left:(innerWidth-cW)/2+'px',top:(innerHeight-cH)/2+'px',width:cW+'px',height:cH+'px'});
-  if(im)cv.style.backgroundImage=`url("${im.src}")`;
-  else{cv.style.background=b.c;cv.style.color=b.t;cv.textContent=b.title}
-  document.body.appendChild(cv);
-  showView('epub');openEpub(my);
-  await cv.animate([{transform:'perspective(1800px) rotateY(90deg)'},{transform:'perspective(1800px) rotateY(0deg)'}],{duration:550,easing:'ease-out'}).finished;
-  await wait(450);
-  if(my!=tok){cv.remove();return}
-  await cv.animate([{opacity:1},{opacity:0}],{duration:450,fill:'forwards'}).finished;
-  cv.remove();
+  await g.animate([{transform:T(0,-14,1.05,0)},{transform:T(sr.left+sr.width/2-r.left-r.width/2,sr.top+sr.height/2-r.top-r.height/2,H/r.height,-90)}],{duration:750,easing:'ease-in',fill:'forwards'}).finished;
+  if(my!=tok){g.remove();return}
+  g.remove();bookEl.style.visibility='visible';
+  ensure(1);
+  await bookEl.animate([{transform:`translateX(${-BW/2}px) rotateY(90deg)`},{transform:`translateX(${-BW/2}px) rotateY(0deg)`}],{duration:550,easing:'ease-out'}).finished;
+  if(my!=tok)return;
+  await Promise.all([pagesReady,wait(250)]);
+  if(my!=tok)return;
+  go(target);
 }
 
+function buildBook(){
+  const bo=$('book');bo.innerHTML='<div class="stack"></div>';bo.style.transform='';
+  L=Math.ceil(N/2);leaves=[];
+  for(let k=0;k<L;k++){
+    const l=document.createElement('div');l.className='leaf'+(k?'':' cover');l.style.zIndex=L-k;
+    l.innerHTML='<div class="face fr"><canvas></canvas></div><div class="face b"><canvas></canvas></div>';
+    bo.appendChild(l);leaves.push(l);
+  }
+  $('sl').max=L;$('sl').value=0;c=0;
+}
+
+function layout(){
+  const s=$('stage'),cx=(s.scrollLeft+s.clientWidth/2)/(s.scrollWidth||1),cy=(s.scrollTop+s.clientHeight/2)/(s.scrollHeight||1);
+  const aw=s.clientWidth-130,ah=s.clientHeight-40;
+  H=Math.max(200,Math.min(ah,aw/2/ratio));W=H*ratio;BW=W*zoom;
+  const st=$('spread').style;st.setProperty('--W',BW+'px');st.setProperty('--H',H*zoom+'px');
+  $('zl').textContent=Math.round(zoom*100)+'%';s.classList.toggle('pan',zoom>1);
+  shift();
+  s.scrollLeft=cx*s.scrollWidth-s.clientWidth/2;s.scrollTop=cy*s.scrollHeight-s.clientHeight/2;
+}
+function shift(){
+  if(!leaves.length)return;
+  $('book').style.transform=c==0?`translateX(${-BW/2}px)`:c==L?`translateX(${BW/2}px)`:'none';
+}
 function setZoom(z){
   zoom=Math.max(.75,Math.min(3,Math.round(z*100)/100));
-  if(view=='webtoon')zoomApply();
+  if(view=='book')layout();else if(view=='webtoon')zoomApply();
+}
+
+/* ---------- PDF page rendering ---------- */
+function draw(cv,n,px){
+  if(!cv)return Promise.resolve();
+  return cv._p||(cv._p=drawNow(cv,n,px));
+}
+async function drawNow(cv,n,px){
+  const x=cv.getContext('2d');
+  if(!pdf||n<1||n>N){
+    cv.width=Math.round(px);cv.height=Math.round(px/ratio);
+    const cover=n==1&&!pdf;
+    x.fillStyle=cover?bk.c:'#f6f1e4';x.fillRect(0,0,cv.width,cv.height);
+    if(!pdf&&n>=1&&n<=N){x.fillStyle=cover?bk.t:'#a89a7a';x.textAlign='center';x.font=`${px/14}px Cinzel,serif`;x.fillText(cover?bk.title:n,cv.width/2,cv.height/2)}
+    return;
+  }
+  try{
+    const p=await pdf.getPage(n),v=p.getViewport({scale:1}),vp=p.getViewport({scale:px/v.width});
+    cv.width=vp.width;cv.height=vp.height;
+    await p.render({canvasContext:x,viewport:vp}).promise;
+  }catch(e){cv._p=null}
+}
+function preload(k){
+  const px=PX(),jobs=[],a=leaves[k-1],b=leaves[k];
+  if(a)jobs.push(draw(a.querySelectorAll('canvas')[1],2*k,px));
+  if(b)jobs.push(draw(b.querySelectorAll('canvas')[0],2*k+1,px));
+  return Promise.all(jobs);
+}
+function ensure(r=2){
+  const px=PX(),jobs=[];
+  [0,-1,1,-2,2].filter(d=>Math.abs(d)<=r).forEach(d=>{
+    const k=c+d,l=leaves[k];
+    if(l){const cs=l.querySelectorAll('canvas');jobs.push(draw(cs[0],2*k+1,px),draw(cs[1],2*k+2,px))}
+  });
+  return Promise.all(jobs);
+}
+function go(n){
+  if(!leaves.length)return;
+  c=Math.max(0,Math.min(L,n));
+  leaves.forEach((l,k)=>{l.classList.toggle('f',k<c);l.style.zIndex=k<c?k:L-k});
+  shift();ensure();
+  $('sl').value=c;
+  $('cur').textContent=c==0?1:c==L?`${Math.min(2*c,N)}`:`${2*c}–${Math.min(2*c+1,N)}`;
+  save(bk.id,Math.min(2*c+1,N));
+  const my=c;showLoad('Loading page…');
+  preload(c).then(()=>{if(my==c)hideLoad()});
+}
+
+/* mobile: vertical scroll of the PDF */
+function buildScroll(saved){
+  const s=$('scroll');s.innerHTML='';showView('scroll');
+  const w=Math.min(s.clientWidth-16,900),io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)draw(e.target,+e.target.dataset.n,w*2)}),{root:s,rootMargin:'800px'});
+  for(let n=1;n<=N;n++){const cv=document.createElement('canvas');cv.dataset.n=n;cv.style.width=w+'px';cv.style.height=w/ratio+'px';const wr=document.createElement('div');wr.className='pgw';wr.appendChild(cv);s.appendChild(wr);io.observe(cv)}
+  s.scrollTop=(saved-1)*(s.scrollHeight/N);
+  s.onscroll=()=>{const p=Math.min(N,Math.round(s.scrollTop/(s.scrollHeight/N))+1);$('cur').textContent=p;save(bk.id,p)};
+  $('cur').textContent=saved;
 }
 function zoomApply(){$('wtCol').style.setProperty('--z',zoom);$('zl').textContent=Math.round(zoom*100)+'%'}
 
@@ -606,7 +785,7 @@ async function openEpub(my){
 
 /* ---------- TEXT TO SPEECH (browser voices): Male / Female ---------- */
 const TTS_KEY='archive_tts_voice';
-const tts={on:false,g:0,voice:'female'};
+const tts={on:false,g:0,voice:'female',hl:[]};
 try{if(localStorage.getItem(TTS_KEY)=='male')tts.voice='male'}catch(e){}
 /* "sexy female": slower, soft and a little warmer.  "serious male": deep, steady and measured. */
 const TTS_STYLE={female:{rate:.86,pitch:1.12,volume:.95},male:{rate:.93,pitch:.55,volume:1}};
@@ -616,7 +795,7 @@ function pickVoice(kind){
   const all=(window.speechSynthesis?speechSynthesis.getVoices():[]);
   const en=all.filter(v=>/^en/i.test(v.lang)),pool=en.length?en:all;
   if(kind=='female')return pool.find(v=>VOICE_F.test(v.name)&&!/\bmale\b/i.test(v.name.replace(/female/ig,'')))||pool[0]||null;
-  return pool.find(v=>VOICE_M.test(v.name)&&!/female/i.test(v.name))||pool.find(v=>!VOICE_F.test(v.name))||pool[0]||null;
+  return pool.find(v=>/christopher/i.test(v.name))||all.find(v=>/christopher/i.test(v.name))||pool.find(v=>VOICE_M.test(v.name)&&!/female/i.test(v.name))||pool.find(v=>!VOICE_F.test(v.name))||pool[0]||null;
 }
 function ttsUI(){
   $('vsM').classList.toggle('on',tts.voice=='male');
@@ -624,10 +803,14 @@ function ttsUI(){
   $('ttsPlay').classList.toggle('playing',tts.on);
   $('ttsIc').className=tts.on?'fa-solid fa-stop':'fa-solid fa-volume-high';
 }
+function ttsClear(){
+  tts.hl.forEach(f=>{try{f()}catch(e){}});tts.hl=[];
+  document.querySelectorAll('.ttsHl').forEach(e=>e.remove());
+}
 function ttsStop(){
   tts.on=false;tts.g++;
   try{window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}
-  ttsUI();
+  ttsClear();ttsUI();
 }
 function ttsSwitch(){
   tts.voice=tts.voice=='female'?'male':'female';
@@ -638,57 +821,157 @@ function ttsSwitch(){
   if(was)setTimeout(ttsStart,150);
 }
 function ttsToggle(){tts.on?ttsStop():ttsStart()}
-/* text from the top of what is on screen to the end of the current chapter file */
-async function ttsText(){
+/* splits text into sentence-sized chunks and returns [start,end] offsets, so every chunk can be highlighted */
+function ttsSplit(str){
+  const out=[],re=/[^.!?…]+[.!?…]*["”’')\]]*\s*/g;
+  let m,cs=-1,ce=0;
+  while((m=re.exec(str))){
+    if(!m[0].length){re.lastIndex++;continue}
+    const s=m.index,e=s+m[0].length;
+    if(cs<0){cs=s;ce=e}else if(e-cs>220){out.push([cs,ce]);cs=s;ce=e}else ce=e;
+  }
+  if(cs>=0)out.push([cs,ce]);
+  return out.filter(([a,b])=>str.slice(a,b).trim());
+}
+const ttsClean=t=>t.replace(/\s+/g,' ').trim();
+
+/* ----- EPUB: reads from the top of what is on screen to the end of the chapter file, highlighting each sentence ----- */
+async function ttsEpubPlan(){
   const con=rend&&rend.getContents()[0];
-  if(!con)return{txt:'',con:null};
-  const doc=con.document;let txt='';
+  if(!con)return null;
+  const doc=con.document;
+  let sc=null,so=0;
   try{
     const loc=rend.currentLocation(),cfi=loc&&loc.start&&loc.start.cfi;
     const r=cfi&&await eb.getRange(cfi);
-    if(r){const rr=doc.createRange();rr.setStart(r.startContainer,r.startOffset);rr.setEnd(doc.body,doc.body.childNodes.length);txt=rr.toString()}
+    if(r){sc=r.startContainer;so=r.startOffset}
   }catch(e){}
-  if(!txt)txt=doc.body.innerText||doc.body.textContent||'';
-  return{txt,con};
-}
-/* short chunks: long utterances get cut off in several browsers */
-function ttsChunks(t){
-  const parts=t.replace(/\s+/g,' ').trim().match(/[^.!?…]+[.!?…]*["”’']?\s*/g)||[],out=[];
-  let cur='';
-  for(const p of parts){
-    if((cur+p).length>220&&cur){out.push(cur.trim());cur=p}else cur+=p;
+  const walker=doc.createTreeWalker(doc.body,4,{acceptNode:n=>/^(SCRIPT|STYLE|NOSCRIPT)$/i.test(n.parentNode.nodeName)?2:1});
+  const map=[];let str='',started=!sc,n;
+  while((n=walker.nextNode())){
+    let off=0;
+    if(!started){
+      if(n===sc){started=true;off=so}
+      else if(sc.nodeType==1&&(sc.contains(n)||(sc.compareDocumentPosition(n)&4))){started=true}
+      else continue;
+    }
+    const t=n.data.slice(off);
+    if(!t.trim())continue;
+    map.push({s:str.length,e:str.length+t.length,node:n,off});
+    str+=t+' ';
   }
-  if(cur.trim())out.push(cur.trim());
-  return out;
+  if(!str.trim())return null;
+  return{con,doc,str,map,chunks:ttsSplit(str)};
+}
+function ttsEpubRange(plan,s,e){
+  const a=plan.map.find(m=>m.e>s),b=[...plan.map].reverse().find(m=>m.s<e);
+  if(!a||!b)return null;
+  const rg=plan.doc.createRange();
+  rg.setStart(a.node,Math.min(a.node.data.length,a.off+Math.max(0,s-a.s)));
+  rg.setEnd(b.node,Math.min(b.node.data.length,b.off+Math.min(e,b.e)-b.s));
+  return rg;
+}
+function ttsEpubMark(plan,rg){
+  const con=plan.con,w=con.window;
+  ttsClear();
+  if(w.CSS&&w.CSS.highlights&&w.Highlight){
+    if(!plan.doc.getElementById('ttsStyle')){
+      const st=plan.doc.createElement('style');st.id='ttsStyle';
+      st.textContent='::highlight(tts){background-color:rgba(255,200,40,.5);color:inherit}';
+      plan.doc.head.appendChild(st);
+    }
+    w.CSS.highlights.set('tts',new w.Highlight(rg));
+    tts.hl.push(()=>w.CSS.highlights.delete('tts'));
+  }else{
+    try{
+      const cfi=con.cfiFromRange(rg);
+      rend.annotations.highlight(cfi,{},()=>{},'tts-hl',{fill:'#ffc828','fill-opacity':'.45','mix-blend-mode':'multiply'});
+      tts.hl.push(()=>rend.annotations.remove(cfi,'highlight'));
+    }catch(e){}
+  }
+  const el=rg.startContainer.parentElement;
+  if(el&&el.scrollIntoView)el.scrollIntoView({block:'center',behavior:'smooth'});
+}
+async function ttsRunEpub(g){
+  const live=()=>tts.on&&g==tts.g;
+  while(live()){
+    const plan=await ttsEpubPlan();
+    if(!live()||!plan)return;
+    for(const [s,e] of plan.chunks){
+      if(!live())return;
+      const rg=ttsEpubRange(plan,s,e);
+      if(rg)ttsEpubMark(plan,rg);
+      await ttsSpeak(ttsClean(plan.str.slice(s,e)),g);
+    }
+    ttsClear();
+    if(!live())return;
+    /* chapter file finished: continue into the next one, or stop at the end of the book */
+    const sec=eb.spine.get(plan.con.sectionIndex),nx=sec&&sec.next();
+    if(!nx)return;
+    try{await rend.display(nx.href)}catch(e){return}
+    await wait(500);
+  }
+}
+
+/* ----- PDF: reads page by page from the current page, highlighting the words being read ----- */
+function pdfHost(n){
+  if(view=='scroll'){const cv=document.querySelector(`#scroll canvas[data-n="${n}"]`);return cv&&cv.parentElement}
+  const l=leaves[Math.floor((n-1)/2)];
+  return l&&l.querySelector(n%2?'.fr':'.b');
+}
+async function ttsRunPdf(g){
+  const live=()=>tts.on&&g==tts.g;
+  let n=view=='scroll'?(parseInt($('cur').textContent)||1):(c==0?1:Math.min(2*c,N));
+  for(;n<=N&&live();n++){
+    if(view=='book'){const want=Math.floor(n/2);if(c!=want){go(want);await wait(900)}}
+    let tc,vp;
+    try{const p=await pdf.getPage(n);vp=p.getViewport({scale:1});tc=await p.getTextContent()}catch(e){continue}
+    if(!live())return;
+    let str='';const map=[];
+    for(const it of tc.items){
+      if(!it.str||!it.str.trim()){if(it.hasEOL)str+=' ';continue}
+      map.push({s:str.length,e:str.length+it.str.length,it});
+      str+=it.str+' ';
+    }
+    for(const [s,e] of ttsSplit(str)){
+      if(!live())return;
+      ttsClear();
+      const host=pdfHost(n);
+      if(host){
+        let first=null;
+        for(const m of map){
+          if(m.e<=s||m.s>=e)continue;
+          const t=pdfjsLib.Util.transform(vp.transform,m.it.transform),h=Math.hypot(t[2],t[3]);
+          const d=document.createElement('div');d.className='ttsHl';
+          d.style.left=(t[4]/vp.width*100)+'%';
+          d.style.top=((t[5]-h*.9)/vp.height*100)+'%';
+          d.style.width=(m.it.width/vp.width*100)+'%';
+          d.style.height=(h*1.2/vp.height*100)+'%';
+          host.appendChild(d);first=first||d;
+        }
+        if(first&&view=='scroll')first.scrollIntoView({block:'center',behavior:'smooth'});
+      }
+      await ttsSpeak(ttsClean(str.slice(s,e)),g);
+    }
+    ttsClear();
+  }
 }
 function ttsSpeak(text,g){
   return new Promise(res=>{
     const u=new SpeechSynthesisUtterance(text),st=TTS_STYLE[tts.voice],v=pickVoice(tts.voice);
     if(v){u.voice=v;u.lang=v.lang}
-    u.rate=st.rate;u.pitch=st.pitch;u.volume=st.volume;
+    const neural=v&&/christopher/i.test(v.name);   /* Microsoft neural voices already sound deep and serious, so no pitch shift */
+    u.rate=neural?.95:st.rate;u.pitch=neural?1:st.pitch;u.volume=st.volume;
     u.onend=u.onerror=()=>res();
     speechSynthesis.speak(u);
   });
 }
 async function ttsStart(){
-  if(!window.speechSynthesis||!SpeechSynthesisUtterance){alert('Text to speech is not supported in this browser.');return}
-  if(!rend||!eb)return;
+  if(!window.speechSynthesis||!window.SpeechSynthesisUtterance){alert('Text to speech is not supported in this browser.');return}
+  const isPdf=pdf&&(view=='book'||view=='scroll');
+  if(!(view=='epub'&&rend&&eb)&&!isPdf)return;
   const g=++tts.g;tts.on=true;ttsUI();
-  const live=()=>tts.on&&g==tts.g;
-  while(live()){
-    const {txt,con}=await ttsText();
-    if(!live())return;
-    for(const p of ttsChunks(txt)){
-      if(!live())return;
-      await ttsSpeak(p,g);
-    }
-    if(!live())return;
-    /* chapter file finished: continue into the next one, or stop at the end of the book */
-    const sec=con&&eb.spine.get(con.sectionIndex),nx=sec&&sec.next();
-    if(!nx)break;
-    try{await rend.display(nx.href)}catch(e){break}
-    await wait(500);
-  }
+  try{await(view=='epub'?ttsRunEpub(g):ttsRunPdf(g))}catch(e){}
   if(g==tts.g)ttsStop();
 }
 if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>{};
@@ -697,14 +980,14 @@ if(window.speechSynthesis)speechSynthesis.onvoiceschanged=()=>{};
 function closeReader(){
   hideLoad();ttsStop();tok++;const rd=$('reader');rd.classList.remove('on');rd.hidden=true;
   document.querySelectorAll('.ghost,.cvfly').forEach(g=>g.remove());
-  destroyEpub();$('wtCol').innerHTML='';wtCache.clear();
+  destroyEpub();leaves=[];$('book').innerHTML='';$('scroll').innerHTML='';$('wtCol').innerHTML='';wtCache.clear();
   if(document.fullscreenElement&&document.fullscreenElement!==document.documentElement)document.exitFullscreen().catch(()=>{});
   renderShelf();
 }
 /* hides all bars; also uses native fullscreen where the browser allows it (iPhone Safari does not) */
 function setFS(on){
   document.body.classList.toggle('fs',on);
-  requestAnimationFrame(()=>{try{rend&&rend.resize()}catch(e){}});
+  requestAnimationFrame(()=>{if(!$('reader').hidden&&view=='book')layout();try{rend&&rend.resize()}catch(e){}});
 }
 function toggleFS(){
   const on=!document.body.classList.contains('fs'),el=document.documentElement;
@@ -721,11 +1004,29 @@ document.addEventListener('keydown',e=>{
     if(e.key=='+'||e.key=='=')setZoom(zoom+.25);
     else if(e.key=='-')setZoom(zoom-.25);
     else if(e.key=='0')setZoom(1);
+    return;
   }
+  if(view!='book')return;
+  if(e.key=='ArrowRight'||e.key=='PageDown')go(c+1);
+  else if(e.key=='ArrowLeft'||e.key=='PageUp')go(c-1);
+  else if(e.key=='+'||e.key=='=')setZoom(zoom+.25);
+  else if(e.key=='-')setZoom(zoom-.25);
+  else if(e.key=='0')setZoom(1);
 });
+
+/* drag to pan when zoomed; click a page (at 100%) to turn it */
+let dr=null;const stage=$('stage');
+stage.addEventListener('pointerdown',e=>{if(!e.target.closest('button'))dr={x:e.clientX,y:e.clientY,l:stage.scrollLeft,t:stage.scrollTop,m:0}});
+addEventListener('pointermove',e=>{if(!dr)return;const dx=e.clientX-dr.x,dy=e.clientY-dr.y;dr.m=Math.max(dr.m,Math.abs(dx)+Math.abs(dy));stage.scrollLeft=dr.l-dx;stage.scrollTop=dr.t-dy});
+addEventListener('pointerup',e=>{
+  if(dr&&dr.m<6&&zoom==1&&view=='book'&&e.target.closest&&e.target.closest('.spread')){const r=$('spread').getBoundingClientRect();go(c+(e.clientX<r.left+r.width/2?-1:1))}
+  dr=null;
+});
+stage.addEventListener('wheel',e=>{if(e.ctrlKey){e.preventDefault();setZoom(zoom+(e.deltaY<0?.25:-.25))}},{passive:false});
 
 let rsz;
 addEventListener('resize',()=>{
+  if(!$('reader').hidden&&view=='book')layout();
   clearTimeout(rsz);rsz=setTimeout(()=>{if($('reader').hidden)renderComics()},200);
 });
 document.addEventListener('DOMContentLoaded',()=>{renderShelf();initComics();ttsUI();setTimeout(preloadCovers,300)});
