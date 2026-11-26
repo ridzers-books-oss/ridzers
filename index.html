@@ -852,6 +852,8 @@ function ttsClear(){
 }
 function ttsStop(){
   tts.on=false;tts.g++;
+  try{AUD.pause()}catch(e){}
+  if(tts.res){tts.res();tts.res=null}
   try{window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}
   ttsClear();ttsUI();
 }
@@ -892,9 +894,13 @@ async function ttsEpubPlan(){
       so=m?m.index+m[0].length:0;
     }
   }else try{
-    const loc=rend.currentLocation(),cfi=loc&&loc.start&&loc.start.cfi;
-    const r=cfi&&await eb.getRange(cfi);
-    if(r){sc=r.startContainer;so=r.startOffset}
+    const fe=doc.defaultView.frameElement,ar=$('epubArea').getBoundingClientRect();
+    if(fe&&doc.caretRangeFromPoint){
+      const fr=fe.getBoundingClientRect();
+      const r=doc.caretRangeFromPoint(Math.max(0,ar.left-fr.left)+60,Math.max(0,ar.top-fr.top)+24);
+      if(r){sc=r.startContainer;so=r.startOffset;
+        if(sc.nodeType==3){const m=[...sc.data.slice(0,so).matchAll(/[.!?…]["”’')\]]*\s+/g)].pop();so=m?m.index+m[0].length:0}}
+    }
   }catch(e){}
   const walker=doc.createTreeWalker(doc.body,4,{acceptNode:n=>/^(SCRIPT|STYLE|NOSCRIPT)$/i.test(n.parentNode.nodeName)?2:1});
   const map=[];let str='',started=!sc,n;
@@ -947,10 +953,11 @@ async function ttsRunEpub(g){
   while(live()){
     const plan=await ttsEpubPlan();
     if(!live()||!plan)return;
-    for(const [s,e] of plan.chunks){
+    for(const [i,[s,e]] of plan.chunks.entries()){
       if(!live())return;
       const rg=ttsEpubRange(plan,s,e);
       if(rg)ttsEpubMark(plan,rg);
+      const nx=plan.chunks[i+1];if(nx)ttsAhead(plan.str.slice(nx[0],nx[1]));
       await ttsSpeak(ttsClean(plan.str.slice(s,e)),g);
     }
     ttsClear();
@@ -1016,23 +1023,60 @@ async function ttsRunPdf(g){
         }
         if(first&&view=='scroll')first.scrollIntoView({block:'center',behavior:'smooth'});
       }
+      const nx=parts[i+1];if(nx)ttsAhead(str.slice(nx[0],nx[1]));
       await ttsSpeak(ttsClean(str.slice(s,e)),g);
     }
     ttsClear();
   }
 }
+/* ---------- Piper neural TTS ---------- */
+const PIPER_URL='https://cdn.jsdelivr.net/npm/@mintplex-labs/piper-tts-web@1.0.4/+esm';
+const PIPER_VOICES={female:'en_US-hfc_female-medium',male:'en_US-ryan-medium'};
+const AUD=new Audio();
+const SILENT='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+let piperP=null,synthQ=Promise.resolve();
+const synthCache=new Map();
+const piperLoad=()=>piperP||(piperP=import(PIPER_URL).catch(()=>{piperP=null;return null}));
+function synth(text,kind){
+  const k=kind+'|'+text;
+  let p=synthCache.get(k);
+  if(!p){
+    p=synthQ=synthQ.then(async()=>{
+      const P=await piperLoad();
+      if(!P)return null;
+      try{return await P.predict({text,voiceId:PIPER_VOICES[kind]})}catch(e){return null}
+    });
+    synthCache.set(k,p);
+    if(synthCache.size>8)synthCache.delete(synthCache.keys().next().value);
+  }
+  return p;
+}
+const ttsAhead=t=>{if(t)synth(ttsClean(t),tts.voice)};
+function browserSpeak(text,res){
+  if(!window.speechSynthesis||!window.SpeechSynthesisUtterance){res();return}
+  const u=new SpeechSynthesisUtterance(text),st=TTS_STYLE[tts.voice],v=pickVoice(tts.voice);
+  if(v){u.voice=v;u.lang=v.lang}
+  const net=v&&v.localService===false;
+  u.rate=st.rate;u.pitch=net?1:st.pitch;u.volume=st.volume;
+  u.onend=u.onerror=()=>res();
+  speechSynthesis.speak(u);
+}
 function ttsSpeak(text,g){
-  return new Promise(res=>{
-    const u=new SpeechSynthesisUtterance(text),st=TTS_STYLE[tts.voice],v=pickVoice(tts.voice);
-    if(v){u.voice=v;u.lang=v.lang}
-    const net=v&&v.localService===false;   /* online voices already sound natural; pitch shifting would only hurt them */
-    u.rate=st.rate;u.pitch=net?1:st.pitch;u.volume=st.volume;
-    u.onend=u.onerror=()=>res();
-    speechSynthesis.speak(u);
+  return new Promise(async res=>{
+    tts.res=res;
+    showLoad('Preparing voice (first time downloads it)…',200);
+    const wav=await synth(text,tts.voice);
+    hideLoad();
+    if(g!=tts.g||!tts.on){res();return}
+    if(!wav){browserSpeak(text,res);return}
+    const url=URL.createObjectURL(wav);
+    AUD.onended=AUD.onerror=()=>{URL.revokeObjectURL(url);res()};
+    AUD.src=url;
+    AUD.play().catch(()=>res());
   });
 }
 async function ttsStart(){
-  if(!window.speechSynthesis||!window.SpeechSynthesisUtterance){alert('Text to speech is not supported in this browser.');return}
+  AUD.src=SILENT;AUD.play().catch(()=>{});
   await voicesReady();
   const isPdf=pdf&&(view=='book'||view=='scroll');
   if(!(view=='epub'&&rend&&eb)&&!isPdf)return;
